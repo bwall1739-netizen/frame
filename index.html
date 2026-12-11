@@ -171,6 +171,13 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
 {
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const ACC = '#ff6a55';
+// iPhones/iPads refuse canvases over ~16 MP; Android Chrome can go much bigger
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const MAX_AREA = IOS ? 16e6 : 40e6, MAX_SIDE = IOS ? 8192 : 12000;
+const SRC_ONE = IOS ? 4096 : 8192, SRC_COL = IOS ? 2400 : 3200;
+// wide-colour (Display P3) canvases keep the colours of modern phone photos
+const P3 = (() => { try { const x = document.createElement('canvas').getContext('2d', {colorSpace:'display-p3'}); return x?.getContextAttributes?.().colorSpace === 'display-p3'; } catch(e){ return false; } })();
+const ctx2d = (c, o = {}) => c.getContext('2d', P3 ? {...o, colorSpace:'display-p3'} : o);
 
 const RATIOS = [
   {id:'orig', name:'Original', sub:'photo', w:0, h:0},
@@ -294,7 +301,7 @@ async function loadFile(file, max){
     do {
       const nw = Math.max(tw, Math.round(w/2)), nh = Math.round(h * nw / w);
       const c = document.createElement('canvas'); c.width = nw; c.height = nh;
-      const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, nw, nh);
+      const x = ctx2d(c); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, nw, nh);
       if (src !== im) src.width = src.height = 0;
       src = c; w = nw; h = nh;
     } while (w > tw);
@@ -343,7 +350,7 @@ function blurred(id, W, H, amt){
   const k = px < 1 ? 1 : Math.min(1, 12/px);
   const ww = Math.max(16, Math.round(W*k)), wh = Math.max(16, Math.round(H*k));
   const c = document.createElement('canvas'); c.width = ww; c.height = wh;
-  const x = c.getContext('2d', {willReadFrequently:true});
+  const x = ctx2d(c, {willReadFrequently:true});
   x.imageSmoothingQuality = 'high';
   cover(x, p, 0, 0, ww, wh, 1, .5, .5);
   if (px >= 1){
@@ -369,8 +376,8 @@ function dims(){
     if (a >= 1){ w = L; h = Math.round(L/a); } else { h = L; w = Math.round(L*a); }
   }
   const k = S.q === 'std' ? 1 : S.q === 'hd' ? 2 : Math.max(2, detail(w, h));
-  // stay inside what phone browsers can draw: 16 megapixels, 8192 px a side
-  const c = Math.min(1, Math.sqrt(16e6 / (w*h*k*k)), 8192 / (Math.max(w,h)*k));
+  // stay inside what this phone's browser can draw
+  const c = Math.min(1, Math.sqrt(MAX_AREA / (w*h*k*k)), MAX_SIDE / (Math.max(w,h)*k));
   return {w: Math.round(w*k*c), h: Math.round(h*k*c)};
 }
 // how much to enlarge the canvas so every photo is drawn at its own full resolution
@@ -420,7 +427,7 @@ function drawBg(x, W, H){
   const tn = S.bg.tone;
   if (tn){ x.fillStyle = tn < 0 ? `rgba(0,0,0,${-tn/100})` : `rgba(255,255,255,${tn/100})`; x.fillRect(0, 0, W, H); }
 }
-function drawSingle(x, W, H){
+function drawSingle(x, W, H, pv){
   const r = singleRect(W, H); if (!r) return;
   const rad = S.one.r/100 * Math.min(r.w, r.h) * .5;
   if (S.one.sh > 0){
@@ -430,7 +437,13 @@ function drawSingle(x, W, H){
     x.fillStyle = '#000'; rr(x, r.x, r.y, r.w, r.h, rad); x.fill(); x.restore();
   }
   x.save(); rr(x, r.x, r.y, r.w, r.h, rad); x.clip();
-  x.imageSmoothingQuality = 'high'; x.drawImage(imgs[S.photo].src, r.x, r.y, r.w, r.h);
+  const p = imgs[S.photo];
+  if (!pv){
+    // when saving, land on whole pixels; at full size draw 1:1 so the photo is copied, not resampled
+    if (Math.abs(r.w - p.w) < 3 && Math.abs(r.h - p.h) < 3){ r.w = p.w; r.h = p.h; }
+    r.x = Math.round(r.x); r.y = Math.round(r.y);
+  }
+  x.imageSmoothingQuality = 'high'; x.drawImage(p.src, r.x, r.y, r.w, r.h);
   x.restore();
 }
 function drawCollage(x, W, H, pv){
@@ -454,7 +467,7 @@ function drawCollage(x, W, H, pv){
 }
 function render(x, W, H, pv){
   drawBg(x, W, H);
-  if (S.mode === 'single') drawSingle(x, W, H); else drawCollage(x, W, H, pv);
+  if (S.mode === 'single') drawSingle(x, W, H, pv); else drawCollage(x, W, H, pv);
 }
 
 // ---------- preview ----------
@@ -473,7 +486,7 @@ function fit(){
 }
 function draw(){
   if (raf) return;
-  raf = requestAnimationFrame(() => { raf = 0; render(cv.getContext('2d'), cv.width, cv.height, true); });
+  raf = requestAnimationFrame(() => { raf = 0; render(ctx2d(cv), cv.width, cv.height, true); });
 }
 const stageRO = new ResizeObserver(fit); stageRO.observe(stage);
 
@@ -619,19 +632,19 @@ $('#src-other').onclick = async () => {
 
 async function choosePhoto(){
   const [f] = await pick(false); if (!f) return;
-  const [id] = await loadMany([f], 4096); if (!id) return;
+  const [id] = await loadMany([f], SRC_ONE); if (!id) return;
   S.photo = id; S.one.x = S.one.y = 0; commit(); sync(); fit();
 }
 $('#replace').onclick = choosePhoto;
 
 async function fillCell(i){
   const [f] = await pick(false); if (!f) return;
-  const [id] = await loadMany([f], 3000); if (!id) return;
+  const [id] = await loadMany([f], SRC_COL); if (!id) return;
   S.cells[i] = {id, z:1, fx:.5, fy:.5}; sel = i; commit(); sync(); fit();
 }
 async function addMany(){
   const files = await pick(true); if (!files.length) return;
-  const ids = await loadMany(files, 3000); if (!ids.length) return;
+  const ids = await loadMany(files, SRC_COL); if (!ids.length) return;
   let n = layout().n;
   // replace sample photos and empty boxes first
   const open = [];
@@ -727,10 +740,20 @@ function stamp(){
 $('#save').onclick = async () => {
   const btn = $('#save'); btn.textContent = 'Saving…'; btn.disabled = true;
   try {
-    const {w, h} = dims(), c = document.createElement('canvas'); c.width = w; c.height = h;
-    render(c.getContext('2d'), w, h, false);
-    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .97));
-    c.width = c.height = 0;
+    // try full size first; if the phone runs out of memory, step down a little
+    let blob = null, w = 0, h = 0;
+    const full = dims(), qual = S.q === 'max' ? 1 : .95;
+    for (const k of [1, .8, .6, .45]){
+      w = Math.round(full.w*k); h = Math.round(full.h*k);
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      try {
+        render(ctx2d(c), w, h, false);
+        blob = await new Promise(r => c.toBlob(r, 'image/jpeg', qual));
+      } catch(e){ blob = null; }
+      c.width = c.height = 0;
+      if (blob && blob.size > 1000) break;
+    }
+    if (!blob) throw new Error('this phone ran out of memory. Try 2160 px under Canvas.');
     if (outUrl) URL.revokeObjectURL(outUrl);
     outUrl = URL.createObjectURL(blob);
     const name = `frame-${stamp()}.jpg`;
@@ -740,9 +763,10 @@ $('#save').onclick = async () => {
     $('#share').style.display = navigator.canShare && navigator.canShare({files:[outFile]}) ? '' : 'none';
     $('#sheet').classList.add('on');
   } catch(err){
-    $('#outinfo').textContent = 'Could not make the image: ' + err.message;
+    alertMsg('Could not save the image: ' + err.message);
   } finally { btn.textContent = 'Save'; btn.disabled = false; }
 };
+function alertMsg(t){ $('#hint').style.display = ''; $('#hint').textContent = t; setTimeout(syncHint, 5000); }
 $('#share').onclick = async () => { try { await navigator.share({files:[outFile]}); } catch(e){} };
 $('#close').onclick = () => $('#sheet').classList.remove('on');
 
