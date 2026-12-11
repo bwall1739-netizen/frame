@@ -72,7 +72,7 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
 #sheet{position:fixed;inset:0;background:rgba(8,8,9,.96);display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:max(20px,env(safe-area-inset-top)) 20px max(20px,env(safe-area-inset-bottom));z-index:9}
 #sheet.on{display:flex}
 #sheet img{max-width:100%;max-height:58vh;box-shadow:0 6px 30px rgba(0,0,0,.6);-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto}
-#sheet p{margin:0;font-size:14px;color:var(--mute);text-align:center}
+#sheet p{margin:0;font-size:14px;color:var(--mute);text-align:center;white-space:pre-line}
 .btns{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
 .btn{height:48px;padding:0 22px;border-radius:12px;background:var(--chip);font-weight:700;display:inline-flex;align-items:center;text-decoration:none;color:var(--ink);font-size:16px}
 .btn.pri{background:var(--acc);color:#fff}
@@ -305,7 +305,9 @@ async function loadFile(file, max){
       if (src !== im) src.width = src.height = 0;
       src = c; w = nw; h = nh;
     } while (w > tw);
-    return addImg(src, w, h, false);
+    const id = addImg(src, w, h, false);
+    imgs[id].ow = im.naturalWidth; imgs[id].oh = im.naturalHeight; imgs[id].kb = Math.round(file.size/1024);
+    return id;
   } finally { URL.revokeObjectURL(url); }
 }
 async function loadMany(files, max){
@@ -759,13 +761,23 @@ $('#save').onclick = async () => {
     const name = `frame-${stamp()}.jpg`;
     outFile = new File([blob], name, {type:'image/jpeg'});
     $('#out').src = outUrl; $('#dl').href = outUrl; $('#dl').download = name;
-    $('#outinfo').textContent = `${w} × ${h} JPEG · ${(blob.size/1048576).toFixed(1)} MB`;
+    $('#outinfo').textContent = `${w} × ${h} JPEG · ${(blob.size/1048576).toFixed(1)} MB` + report(w, h);
     $('#share').style.display = navigator.canShare && navigator.canShare({files:[outFile]}) ? '' : 'none';
     $('#sheet').classList.add('on');
   } catch(err){
     alertMsg('Could not save the image: ' + err.message);
   } finally { btn.textContent = 'Save'; btn.disabled = false; }
 };
+// what happened to the photo's pixels, shown under the saved image
+function report(W, H){
+  const p = S.mode === 'single' ? imgs[S.photo] : null;
+  if (!p || p.sample) return '';
+  const got = `Photo received: ${p.ow} × ${p.oh} (${(p.kb/1024).toFixed(1)} MB file)`;
+  const kept = p.w < p.ow ? ` · reduced to ${p.w} × ${p.h} on load` : '';
+  const r = singleRect(W, H), pct = Math.round(r.w / p.w * 100);
+  const drawn = Math.abs(r.w - p.w) < 3 ? ' · copied pixel for pixel' : ` · drawn at ${pct}% size`;
+  return `\n${got}${kept}${drawn}`;
+}
 function alertMsg(t){ $('#hint').style.display = ''; $('#hint').textContent = t; setTimeout(syncHint, 5000); }
 $('#share').onclick = async () => { try { await navigator.share({files:[outFile]}); } catch(e){} };
 $('#close').onclick = () => $('#sheet').classList.remove('on');
