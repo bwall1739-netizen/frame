@@ -63,9 +63,12 @@ input[type=range]:disabled{opacity:.35}
 .sw.on{border:3px solid var(--acc)}
 .pick{position:relative;overflow:hidden;background:conic-gradient(red,#ff0,lime,cyan,blue,#f0f,red)}
 .pick input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.set{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 16px 12px}
+.set strong{font-size:18px}.set p{margin:2px 0 0;font-size:14px;color:var(--mute)}
+#check.go{background:var(--acc);color:#fff}
 .note{font-size:13px;color:var(--mute);padding:2px 16px 8px}
 nav{display:flex;background:var(--panel);border-top:1px solid #26272c;padding:0 4px}
-nav button{flex:1;height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;color:var(--mute)}
+nav button{flex:1 1 auto;padding:0 2px;height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;color:var(--mute)}
 nav button svg{width:22px;height:22px}
 nav button.on{color:var(--ink)}
 nav button.on svg{color:var(--acc)}
@@ -146,6 +149,11 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
       <p class="note">Tap a photo to select it. Drag to reposition, pinch to zoom.</p>
     </div>
   </div>
+
+  <div class="pn" data-p="settings">
+    <div class="set"><div><strong id="ver"></strong><p id="upstat" role="status"></p></div><button class="chip" id="check">Check for updates</button></div>
+    <p class="note">Your photos stay on this phone. Updating reloads the app, so save the picture you are working on first.</p>
+  </div>
 </section>
 
 <nav id="tabs">
@@ -154,6 +162,7 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
   <button data-tab="border"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><rect x="7.5" y="7.5" width="9" height="9" rx="1"/></svg>Border</button>
   <button data-tab="bg"><svg class="i" viewBox="0 0 24 24"><path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/></svg>Background</button>
   <button data-tab="photo"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg>Photo</button>
+  <button data-tab="settings"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></svg>Settings</button>
 </nav>
 
 <div id="sheet" role="dialog" aria-modal="true" aria-label="Save image">
@@ -172,7 +181,7 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
 <script>
 {
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
-const VER = 5; // keep in step with sw.js
+const VER = 6; // keep in step with sw.js
 const ACC = '#ff6a55';
 // iPhones/iPads refuse canvases over ~16 MP; Android Chrome can go much bigger
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -602,7 +611,7 @@ const p = S.mode === 'single' ? imgs[S.photo] : null;
     const pct = Math.round(singleRect(d.w, d.h).w / p.ow * 100);
     t += pct >= 100 ? ', photo at its full original size' : `, photo at ${pct}% of its original size`;
   }
-  $('#qnote').textContent = `${t}. Version ${VER}`;
+  $('#qnote').textContent = `${t}.`;
 }
 function syncHint(){
   const sampleShown = S.mode === 'single'
@@ -677,7 +686,31 @@ function move(d){
 }
 $('#cprev').onclick = () => move(-1);
 $('#cnext').onclick = () => move(1);
-$('#update').onclick = () => location.reload();
+// ---------- version & updates ----------
+let newest = VER, checked = null;
+function syncUpdate(msg){
+  $('#ver').textContent = 'Version ' + VER;
+  $('#upstat').textContent = msg || (newest > VER ? `Version ${newest} is available.`
+    : checked ? `Up to date. Checked at ${checked.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'})}.` : 'Not checked yet.');
+  $('#check').textContent = newest > VER ? 'Update now' : 'Check for updates';
+  $('#check').classList.toggle('go', newest > VER);
+}
+async function checkUpdate(){
+  $('#check').disabled = true; syncUpdate('Checking…');
+  let msg = '';
+  try {
+    const r = await fetch('sw.js?check=' + Date.now(), {cache:'no-store'});
+    const m = r.ok && (await r.text()).match(/frame-v(\d+)/);
+    if (!m) throw new Error('no version');
+    newest = +m[1]; checked = new Date();
+  } catch(e){ msg = 'Could not check. Connect to the internet and try again.'; }
+  $('#check').disabled = false; syncUpdate(msg);
+}
+// a fresh address skips any old copy the browser kept
+const applyUpdate = () => location.replace('./?v=' + Date.now());
+$('#check').onclick = () => newest > VER ? applyUpdate() : checkUpdate();
+$('#update').onclick = applyUpdate;
+syncUpdate();
 $('#hint').onclick = () => S.mode === 'single' ? choosePhoto() : addMany();
 
 // ---------- gestures ----------

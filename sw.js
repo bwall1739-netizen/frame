@@ -1,4 +1,4 @@
-const V = 'frame-v5';
+const V = 'frame-v6';
 const FILES = ['./', 'index.html', 'manifest.json', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(FILES.map(f => new Request(f, {cache: 'reload'}))))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
@@ -7,7 +7,7 @@ self.addEventListener('activate', e => {
 });
 // network first so updates arrive, cache when offline
 self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return;
+  if (e.request.method !== 'GET' || e.request.url.includes('sw.js')) return;
   e.respondWith(fetch(e.request, {cache: 'no-cache'}).then(r => {
     const copy = r.clone(); caches.open(V).then(c => c.put(e.request, copy)); return r;
   }).catch(() => caches.match(e.request, {ignoreSearch: true})));
