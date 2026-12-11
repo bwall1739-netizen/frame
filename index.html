@@ -102,7 +102,8 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
 
   <div class="pn" data-p="canvas">
     <div class="row" id="ratios"></div>
-    <div class="row"><button class="chip" id="hd">High resolution</button></div>
+    <div class="row" id="quality"><button class="chip" data-q="max">Full detail</button><button class="chip" data-q="hd">2160 px</button><button class="chip" data-q="std">1080 px</button></div>
+    <p class="note" id="qnote"></p>
   </div>
 
   <div class="pn" data-p="border">
@@ -138,8 +139,9 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
     </div>
     <div id="ph-collage">
       <div class="row"><button class="chip" id="addmany">Add photos</button><button class="chip" id="creplace">Replace</button><button class="chip" id="cremove">Remove</button></div>
+      <div class="row"><button class="chip" id="cprev">Move up</button><button class="chip" id="cnext">Move down</button></div>
       <div class="sl"><label for="s-zoom">Zoom</label><input type="range" id="s-zoom" min="100" max="400"><output id="o-zoom"></output></div>
-      <p class="note">Tap a photo to select it, drag to move it inside its box, pinch to zoom.</p>
+      <p class="note">Tap a photo to select it. Drag to reposition, pinch to zoom.</p>
     </div>
   </div>
 </section>
@@ -189,28 +191,55 @@ function rows(spec){
   return out;
 }
 const cols = spec => rows(spec).map(([x,y,w,h]) => [y,x,h,w]);
-const t = 1/3;
-const BIG6 = [[0,0,2*t,2*t],[2*t,0,t,t],[2*t,t,t,t],[0,2*t,t,t],[t,2*t,t,t],[2*t,2*t,t,t]];
-const LAYS = [
-  rows([2]), rows([1,1]), cols([[1,3],[1,2]]), rows([[1,3],[1,2]]),
-  rows([3]), rows([1,1,1]), cols([1,2]), cols([2,1]), rows([[1,2],2]), rows([2,[1,2]]),
-  rows([2,2]), cols([[1,2],3]), rows([[1,2],3]), rows([[3,1],[1,2]]), rows([4]),
-  rows([2,3]), rows([3,2]), cols([2,3]), cols([[1,2],2,2]), rows([[1,2],4]),
-  rows([3,3]), rows([2,2,2]), BIG6, rows([1,2,3]),
-  rows([3,1,3]), rows([2,3,2]), rows([[1,2],3,3]), cols([2,3,2]),
-  rows([4,4]), rows([2,2,2,2]), rows([3,2,3]), rows([[1,2],3,4]),
-  rows([3,3,3]), rows([4,1,4]), rows([2,3,4]), cols([2,3,4]),
-].map(c => ({n:c.length, cells:c})).map((l,i,a) => ({...l, id: l.n + '-' + a.slice(0,i).filter(o => o.n === l.n).length}));
+// split n photos into k rows as evenly as possible, in every order (e.g. 5 in 2 rows: 2+3 and 3+2)
+function splits(n, k){
+  const out = [];
+  const go = (left, parts) => {
+    if (parts.length === k){ if (!left) out.push(parts); return; }
+    for (let v=1; v<=Math.min(4, left); v++) go(left - v, [...parts, v]);
+  };
+  go(n, []);
+  return out.filter(c => Math.max(...c) - Math.min(...c) <= 1);
+}
+// every photo count gets the same families of layouts, so switching count keeps the style
+function layoutsFor(n){
+  const L = [];
+  const add = (fam, cells) => L.push({fam, cells});
+  add('stack', rows(Array(n).fill(1)));
+  add('side', rows([n]));
+  for (let k=2; k<=Math.min(4, n-1); k++){
+    splits(n, k).forEach((c, i, all) => {
+      if (k === 4 && all.length > 1 && i > 0 && i < all.length - 1) return; // keep 4-row layouts simple
+      const tag = all.length === 1 ? 'even' : i === 0 ? 'up' : i === all.length-1 ? 'down' : 'mix' + i;
+      add(`rows${k}${tag}`, rows(c));
+      add(`cols${k}${tag}`, cols(c));
+    });
+  }
+  // one big photo plus the rest in even rows
+  const r = n - 1, rest = r <= 4 ? [r] : splits(r, Math.ceil(r/4)).pop();
+  const big = [1, Math.max(1.5, rest.length * 1.2)];
+  add('bigtop', rows([big, ...rest]));
+  add('bigbottom', rows([...rest, big]));
+  add('bigleft', cols([big, ...rest]));
+  add('bigright', cols([...rest, big]));
+  if (n === 6){ const t = 1/3; add('big6', [[0,0,2*t,2*t],[2*t,0,t,t],[2*t,t,t,t],[0,2*t,t,t],[t,2*t,t,t],[2*t,2*t,t,t]]); }
+  // drop duplicates (for small counts several families give the same shape)
+  const seen = new Set();
+  return L.filter(l => { const k = JSON.stringify(l.cells.map(c => c.map(v => v.toFixed(3)))); return !seen.has(k) && seen.add(k); })
+          .map((l, i) => ({...l, n, id: n + '-' + l.fam}));
+}
+const LAYS = [2,3,4,5,6,7,8,9].flatMap(layoutsFor);
+const layoutFor = (n, fam) => LAYS.find(l => l.n === n && l.fam === fam) || LAYS.find(l => l.n === n);
 
 const SWATCHES = ['#ffffff','#f4efe6','#e6e6e6','#9a9a9a','#2b2b2b','#000000','#f5d5d0','#d6e4f2','#dce8d3','#f2e2bf'];
 
 // ---------- state ----------
 const DEF = {
-  mode:'single', ratio:'4:5', hd:true,
+  mode:'single', ratio:'4:5', q:'max',
   photo:null,
   one:{s:.91, x:0, y:0, r:0, sh:0},
   bg:{type:'color', color:'#ffffff', blur:45, tone:0, src:'photo', other:null},
-  col:{layout:'4-0', gap:30, margin:40, r:0},
+  col:{layout:'4-rows2even', gap:30, margin:40, r:0},
   cells:[null,null,null,null,null,null,null,null,null],
 };
 let S = structuredClone(DEF);
@@ -259,11 +288,17 @@ async function loadFile(file, max){
   const url = URL.createObjectURL(file);
   try {
     const im = new Image(); im.src = url; await im.decode();
-    const k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
-    const c = document.createElement('canvas');
-    c.width = Math.round(im.naturalWidth*k); c.height = Math.round(im.naturalHeight*k);
-    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(im, 0, 0, c.width, c.height);
-    return addImg(c, c.width, c.height, false);
+    // copy at full size (lossless); only very large photos are reduced, in halving steps so they stay sharp
+    const tw = Math.round(im.naturalWidth * Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight)));
+    let src = im, w = im.naturalWidth, h = im.naturalHeight;
+    do {
+      const nw = Math.max(tw, Math.round(w/2)), nh = Math.round(h * nw / w);
+      const c = document.createElement('canvas'); c.width = nw; c.height = nh;
+      const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, nw, nh);
+      if (src !== im) src.width = src.height = 0;
+      src = c; w = nw; h = nh;
+    } while (w > tw);
+    return addImg(src, w, h, false);
   } finally { URL.revokeObjectURL(url); }
 }
 async function loadMany(files, max){
@@ -333,8 +368,24 @@ function dims(){
     const p = mainImg(), a = p ? p.w/p.h : .8, L = 1350;
     if (a >= 1){ w = L; h = Math.round(L/a); } else { h = L; w = Math.round(L*a); }
   }
-  const k = S.hd ? 2 : 1, big = Math.max(w,h)*k, c = big > 4096 ? 4096/big : 1;
+  const k = S.q === 'std' ? 1 : S.q === 'hd' ? 2 : Math.max(2, detail(w, h));
+  // stay inside what phone browsers can draw: 16 megapixels, 8192 px a side
+  const c = Math.min(1, Math.sqrt(16e6 / (w*h*k*k)), 8192 / (Math.max(w,h)*k));
   return {w: Math.round(w*k*c), h: Math.round(h*k*c)};
+}
+// how much to enlarge the canvas so every photo is drawn at its own full resolution
+function detail(W, H){
+  let f = 1;
+  if (S.mode === 'single'){
+    const r = singleRect(W, H), p = imgs[S.photo];
+    if (r && p) f = p.w / r.w;
+  } else {
+    cellRects(W, H).forEach((r, i) => {
+      const c = S.cells[i], p = c && imgs[c.id]; if (!p) return;
+      f = Math.max(f, 1 / (Math.max(r.w/p.w, r.h/p.h) * c.z));
+    });
+  }
+  return f;
 }
 function singleRect(W, H){
   const p = imgs[S.photo]; if (!p) return null;
@@ -430,15 +481,15 @@ const stageRO = new ResizeObserver(fit); stageRO.observe(stage);
 let hist = [], fut = [], last = '';
 function save(){
   try {
-    const {mode, ratio, hd, one, bg, col} = S;
-    localStorage.setItem(KEY, JSON.stringify({mode, ratio, hd, one:{...one, x:0, y:0}, bg:{...bg, other:null, src:'photo'}, col}));
+    const {mode, ratio, q, one, bg, col} = S;
+    localStorage.setItem(KEY, JSON.stringify({mode, ratio, q, one:{...one, x:0, y:0}, bg:{...bg, other:null, src:'photo'}, col}));
   } catch(e){}
 }
 function commit(){
   const j = JSON.stringify(S); if (j === last) return;
   if (last) hist.push(last);
   if (hist.length > 80) hist.shift();
-  fut = []; last = j; save(); syncUndo();
+  fut = []; last = j; save(); syncUndo(); qnote();
 }
 function restore(j){ S = JSON.parse(j); last = j; sync(); fit(); save(); }
 function syncUndo(){ $('#undo').disabled = !hist.length; $('#redo').disabled = !fut.length; }
@@ -514,13 +565,20 @@ function sync(){
   $('#b-single').style.display = $('#ph-single').style.display = single ? '' : 'none';
   $('#b-collage').style.display = $('#ph-collage').style.display = single ? 'none' : '';
   $$('.rat').forEach(b => b.classList.toggle('on', b.dataset.r === S.ratio));
-  $('#hd').classList.toggle('on', S.hd);
-  $('#hd').textContent = S.hd ? 'High resolution · on' : 'High resolution · off';
+  $$('#quality .chip').forEach(b => b.classList.toggle('on', b.dataset.q === S.q));
+  qnote();
   $$('#counts .chip').forEach(b => b.classList.toggle('on', +b.dataset.n === layout().n));
   buildLays();
   $$('.lay').forEach(b => b.classList.toggle('on', b.dataset.l === S.col.layout));
+  for (const b of $$('#counts .chip.on, .lay.on')){ const r = b.parentElement; r.scrollLeft = Math.max(0, b.offsetLeft - r.clientWidth/2 + b.offsetWidth/2); }
   $('#creplace').disabled = $('#cremove').disabled = !cur();
+  $('#cprev').disabled = !cur() || sel === 0;
+  $('#cnext').disabled = !cur() || sel >= layout().n - 1;
   syncBg(); syncSliders(); syncHint(); syncUndo();
+}
+function qnote(){
+  const d = dims();
+  $('#qnote').textContent = `Saves at ${d.w} × ${d.h}` + (S.q === 'max' ? ', keeping the full detail of your photos.' : '.');
 }
 function syncHint(){
   const sampleShown = S.mode === 'single'
@@ -538,10 +596,10 @@ $('#mode').onclick = e => {
 };
 $('#tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.tab; sync(); draw(); };
 $('#ratios').onclick = e => { const b = e.target.closest('.rat'); if (!b) return; S.ratio = b.dataset.r; commit(); sync(); fit(); };
-$('#hd').onclick = () => { S.hd = !S.hd; commit(); sync(); fit(); };
+$('#quality').onclick = e => { const b = e.target.closest('.chip'); if (!b) return; S.q = b.dataset.q; commit(); sync(); fit(); };
 $('#counts').onclick = e => {
   const b = e.target.closest('.chip'); if (!b) return;
-  S.col.layout = LAYS.find(l => l.n === +b.dataset.n).id; sel = Math.min(sel, +b.dataset.n - 1);
+  S.col.layout = layoutFor(+b.dataset.n, layout().fam).id; sel = Math.min(sel, +b.dataset.n - 1);
   commit(); sync(); fit();
 };
 $('#lays').onclick = e => { const b = e.target.closest('.lay'); if (!b) return; S.col.layout = b.dataset.l; commit(); sync(); fit(); };
@@ -561,19 +619,19 @@ $('#src-other').onclick = async () => {
 
 async function choosePhoto(){
   const [f] = await pick(false); if (!f) return;
-  const [id] = await loadMany([f], 2600); if (!id) return;
+  const [id] = await loadMany([f], 4096); if (!id) return;
   S.photo = id; S.one.x = S.one.y = 0; commit(); sync(); fit();
 }
 $('#replace').onclick = choosePhoto;
 
 async function fillCell(i){
   const [f] = await pick(false); if (!f) return;
-  const [id] = await loadMany([f], 1800); if (!id) return;
+  const [id] = await loadMany([f], 3000); if (!id) return;
   S.cells[i] = {id, z:1, fx:.5, fy:.5}; sel = i; commit(); sync(); fit();
 }
 async function addMany(){
   const files = await pick(true); if (!files.length) return;
-  const ids = await loadMany(files, 1800); if (!ids.length) return;
+  const ids = await loadMany(files, 3000); if (!ids.length) return;
   let n = layout().n;
   // replace sample photos and empty boxes first
   const open = [];
@@ -583,12 +641,18 @@ async function addMany(){
   for (let i=0;i<9;i++){ const c = S.cells[i]; if (c && imgs[c.id]?.sample) S.cells[i] = null; }
   S.cells = S.cells.filter(Boolean).concat(Array(9).fill(null)).slice(0, 9);
   const total = Math.min(9, realCount + ids.length);
-  if (total >= 2 && total !== n) S.col.layout = LAYS.find(l => l.n === total).id;
+  if (total >= 2 && total !== n) S.col.layout = layoutFor(total, layout().fam).id;
   sel = 0; commit(); sync(); fit();
 }
 $('#addmany').onclick = addMany;
 $('#creplace').onclick = () => fillCell(sel);
 $('#cremove').onclick = () => { S.cells[sel] = null; commit(); sync(); draw(); };
+function move(d){
+  const j = sel + d; if (j < 0 || j >= layout().n) return;
+  [S.cells[sel], S.cells[j]] = [S.cells[j], S.cells[sel]]; sel = j; commit(); sync(); draw();
+}
+$('#cprev').onclick = () => move(-1);
+$('#cnext').onclick = () => move(1);
 $('#hint').onclick = () => S.mode === 'single' ? choosePhoto() : addMany();
 
 // ---------- gestures ----------
@@ -665,7 +729,7 @@ $('#save').onclick = async () => {
   try {
     const {w, h} = dims(), c = document.createElement('canvas'); c.width = w; c.height = h;
     render(c.getContext('2d'), w, h, false);
-    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .95));
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .97));
     c.width = c.height = 0;
     if (outUrl) URL.revokeObjectURL(outUrl);
     outUrl = URL.createObjectURL(blob);
@@ -686,7 +750,7 @@ $('#close').onclick = () => $('#sheet').classList.remove('on');
 try {
   const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
   if (saved){
-    S.mode = saved.mode || S.mode; S.ratio = saved.ratio || S.ratio; S.hd = saved.hd ?? S.hd;
+    S.mode = saved.mode || S.mode; S.ratio = saved.ratio || S.ratio; S.q = ['max','hd','std'].includes(saved.q) ? saved.q : S.q;
     Object.assign(S.one, saved.one || {}); Object.assign(S.bg, saved.bg || {}); Object.assign(S.col, saved.col || {});
   }
 } catch(e){}
