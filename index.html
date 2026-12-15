@@ -219,7 +219,7 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
 <script>
 {
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
-const VER = 9; // keep in step with sw.js
+const VER = 10; // keep in step with sw.js
 const ACC = '#ff6a55';
 // iPhones/iPads refuse canvases over ~16 MP; Android Chrome can go much bigger
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -296,7 +296,7 @@ const DEF = {
   photo:null,
   one:{s:.91, x:0, y:0, r:0, sh:0},
   bg:{type:'color', color:'#ffffff', blur:45, tone:0, src:'photo', other:null},
-  col:{layout:'4-rows2even', gap:30, margin:40, r:0, free:false, fsh:30},
+  col:{layout:'4-rows2even', gap:30, margin:40, r:0, free:false, fsh:30, gsh:0},
   free:[],
   cells:[null,null,null,null,null,null,null,null,null],
 };
@@ -547,16 +547,29 @@ function drawFree(x, W, H, pv){
 }
 function drawCollage(x, W, H, pv){
   if (isFree()) return drawFree(x, W, H, pv);
-  const rad = S.col.r/100 * W * .07, lift = pv && g && g.lift != null ? g.lift : -1;
-  cellRects(W, H).forEach((r, i) => {
-    const c = S.cells[i];
+  const rad = S.col.r/100 * W * .07, lift = pv && g && g.lift != null ? g.lift : -1, sh = S.col.gsh || 0;
+  const R = cellRects(W, H);
+  // the part of each box the photo covers (smaller than the box when zoomed out)
+  const shown = R.map((r, i) => {
+    const c = S.cells[i]; if (!c || !imgs[c.id]) return null;
+    const pr = coverRect(imgs[c.id], r.x, r.y, r.w, r.h, c.z, c.fx, c.fy);
+    const a = Math.max(r.x, pr.x), b = Math.max(r.y, pr.y);
+    return {pr, a, b, w: Math.min(r.x + r.w, pr.x + pr.w) - a, h: Math.min(r.y + r.h, pr.y + pr.h) - b};
+  });
+  if (sh > 0){
+    // shadows first, all of them, so none falls across a neighbouring photo
+    x.save(); x.shadowColor = `rgba(0,0,0,${.25 + sh/100*.35})`;
+    x.shadowBlur = sh/100 * W * .06; x.shadowOffsetY = sh/100 * W * .015; x.fillStyle = '#000';
+    shown.forEach((v, i) => { if (v && i !== lift){ rr(x, v.a, v.b, v.w, v.h, rad); x.fill(); } });
+    x.restore();
+  }
+  R.forEach((r, i) => {
+    const c = S.cells[i], v = shown[i];
     x.save();
     if (i === lift) x.globalAlpha = .3;
-    if (c && imgs[c.id]){
-      // a zoomed-out photo gets its own rounded edges instead of the box's
-      const pr = coverRect(imgs[c.id], r.x, r.y, r.w, r.h, c.z, c.fx, c.fy);
-      const a = Math.max(r.x, pr.x), b = Math.max(r.y, pr.y), w = Math.min(r.x + r.w, pr.x + pr.w) - a, h = Math.min(r.y + r.h, pr.y + pr.h) - b;
-      rr(x, a, b, w, h, rad); x.clip();
+    if (v){
+      const pr = v.pr;
+      rr(x, v.a, v.b, v.w, v.h, rad); x.clip();
       x.imageSmoothingQuality = 'high'; x.drawImage(imgs[c.id].src, pr.x, pr.y, pr.w, pr.h);
     }
     else if (pv){
@@ -648,7 +661,7 @@ const SL = {
   blur:    {get: () => S.bg.blur, set: v => S.bg.blur = v},
   tone:    {get: () => S.bg.tone, set: v => S.bg.tone = v, fmt: v => (v > 0 ? '+' : '') + v},
   zoom:    {get: () => cur() ? Math.round(cur().z*100) : 100, set: v => { if (cur()) cur().z = v/100; }, fmt: v => v + '%'},
-  fshadow: {get: () => S.col.fsh, set: v => S.col.fsh = v},
+  fshadow: {get: () => isFree() ? S.col.fsh : S.col.gsh ?? 0, set: v => { if (isFree()) S.col.fsh = v; else S.col.gsh = v; }},
   fsize:   {get: () => curF() ? Math.round(curF().w*100) : 50, set: v => { if (curF()) curF().w = v/100; }, fmt: v => v + '%'},
   frot:    {get: () => curF() ? Math.round(curF().r) : 0, set: v => { if (curF()) curF().r = v; }, fmt: v => v + '°'},
 };
@@ -731,7 +744,6 @@ function sync(){
   $$('#counts .chip').forEach(b => b.classList.toggle('on', b.dataset.free ? free : !free && +b.dataset.n === layout().n));
   $('#lays').style.display = free ? 'none' : ''; $('#freenote').style.display = free ? '' : 'none';
   $('#r-gap').style.display = $('#r-margin').style.display = free ? 'none' : '';
-  $('#r-fshadow').style.display = free ? '' : 'none';
   $('#r-zoom').style.display = $('#cfit').style.display = free ? 'none' : '';
   $('#r-fsize').style.display = $('#r-frot').style.display = free ? '' : 'none';
   $('#cprev').textContent = free ? 'Send back' : 'Move up';
