@@ -49,9 +49,11 @@ header .sp{flex:1}
 .lay svg{width:44px;height:44px}
 .lay rect{fill:var(--mute)}
 .lay.on{background:var(--ink)}.lay.on rect{fill:#111}
-.sl{display:grid;grid-template-columns:92px minmax(0,1fr) 40px;align-items:center;gap:10px;padding:0 16px;height:44px}
+.sl{display:grid;grid-template-columns:92px minmax(0,1fr) 58px;align-items:center;gap:10px;padding:0 16px;height:44px}
 .sl label{font-size:14px;color:var(--mute)}
-.sl output{font-size:14px;text-align:right;font-variant-numeric:tabular-nums}
+.sl output{font-size:14px;text-align:right;font-variant-numeric:tabular-nums;justify-self:end;min-width:44px;min-height:36px;display:grid;place-items:center end;padding:0 6px;border-radius:8px;background:var(--chip);cursor:text}
+.sl output[aria-disabled=true]{opacity:.35}
+.numin{width:58px;height:36px;border:2px solid var(--acc);border-radius:8px;background:var(--bg);color:var(--ink);font:16px/1 inherit;text-align:right;padding:0 6px}
 input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:44px;background:transparent;margin:0}
 input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(var(--acc),var(--acc)) 0/var(--p,50%) 100% no-repeat,#44454d}
 input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:#44454d}
@@ -172,12 +174,12 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
 
   <div class="pn" data-p="photo">
     <div id="ph-single">
-      <div class="row"><button class="chip" id="replace">Replace photo</button><button class="chip" id="center2">Center</button></div>
-      <p class="note">Drag the photo to move it. Pinch to make it bigger or smaller.</p>
+      <div class="row"><button class="chip" id="replace">Replace photo</button><button class="chip" id="center2">Reset position</button></div>
+      <p class="note">Drag the photo to move it, pinch to resize it. Double-tap to put it back in the middle.</p>
     </div>
     <div id="ph-collage">
       <div class="row"><button class="chip" id="addmany">Add photos</button><button class="chip" id="creplace">Replace</button><button class="chip" id="cremove">Remove</button></div>
-      <div class="row"><button class="chip" id="cprev">Move up</button><button class="chip" id="cnext">Move down</button><button class="chip" id="cfit">Fit whole photo</button><button class="chip" id="cfill">Fill box</button></div>
+      <div class="row"><button class="chip" id="creset">Reset position</button><button class="chip" id="cfit">Fit whole photo</button><button class="chip" id="cprev">Move up</button><button class="chip" id="cnext">Move down</button></div>
       <div class="sl" id="r-zoom"><label for="s-zoom">Zoom</label><input type="range" id="s-zoom" min="20" max="400"><output id="o-zoom"></output></div>
       <div class="sl" id="r-fsize"><label for="s-fsize">Size</label><input type="range" id="s-fsize" min="5" max="150"><output id="o-fsize"></output></div>
       <div class="sl" id="r-frot"><label for="s-frot">Turn</label><input type="range" id="s-frot" min="-180" max="180"><output id="o-frot"></output></div>
@@ -217,7 +219,7 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
 <script>
 {
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
-const VER = 8; // keep in step with sw.js
+const VER = 9; // keep in step with sw.js
 const ACC = '#ff6a55';
 // iPhones/iPads refuse canvases over ~16 MP; Android Chrome can go much bigger
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -488,7 +490,8 @@ function cellsToFree(){
   R.forEach((r, i) => {
     const c = S.cells[i], p = c && imgs[c.id]; if (!p) return;
     const fw = Math.min(r.w, r.h*p.w/p.h) * .94;
-    S.free.push({id:c.id, x:(r.x + r.w/2)/w, y:(r.y + r.h/2)/h, w:fw/w, r:0});
+    const at = {x:(r.x + r.w/2)/w, y:(r.y + r.h/2)/h, w:fw/w, r:0};
+    S.free.push({id:c.id, ...at, o:at});
   });
 }
 
@@ -659,6 +662,33 @@ for (const [k, o] of Object.entries(SL)){
   });
   el.addEventListener('change', commit);
 }
+// tap the number beside a slider to type an exact value
+for (const out of $$('.sl output')){
+  const el = out.previousElementSibling;
+  out.tabIndex = 0; out.setAttribute('role', 'button');
+  out.setAttribute('aria-label', 'Type a value for ' + out.parentElement.querySelector('label').textContent);
+  const edit = () => {
+    if (el.disabled) return;
+    const n = document.createElement('input');
+    n.type = 'number'; n.inputMode = el.min < 0 ? 'text' : 'numeric'; n.className = 'numin';
+    n.min = el.min; n.max = el.max; n.step = 1; n.value = el.value;
+    out.style.display = 'none'; out.after(n); n.focus(); n.select();
+    let done = false;
+    const finish = keep => {
+      if (done) return; done = true;
+      const v = parseFloat(String(n.value).replace(',', '.'));
+      if (keep && Number.isFinite(v)){
+        el.value = clamp(Math.round(v), +el.min, +el.max);
+        el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change'));
+      }
+      n.remove(); out.style.display = '';
+    };
+    n.addEventListener('keydown', e => { if (e.key === 'Enter'){ e.preventDefault(); finish(true); } if (e.key === 'Escape') finish(false); });
+    n.addEventListener('blur', () => finish(true));
+  };
+  out.addEventListener('click', edit);
+  out.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); edit(); } });
+}
 function syncSliders(){
   for (const [k, o] of Object.entries(SL)){
     const el = $('#s-' + k), v = o.get();
@@ -666,6 +696,7 @@ function syncSliders(){
   }
   $('#s-zoom').disabled = !cur();
   $('#s-fsize').disabled = $('#s-frot').disabled = !curF();
+  for (const o of $$('.sl output')) o.setAttribute('aria-disabled', o.previousElementSibling.disabled);
 }
 const cur = () => { if (isFree()) return null; const c = S.cells[sel]; return c && imgs[c.id] && sel < layout().n ? c : null; };
 const curF = () => { if (!isFree()) return null; const it = S.free[sel]; return it && imgs[it.id] ? it : null; };
@@ -701,17 +732,19 @@ function sync(){
   $('#lays').style.display = free ? 'none' : ''; $('#freenote').style.display = free ? '' : 'none';
   $('#r-gap').style.display = $('#r-margin').style.display = free ? 'none' : '';
   $('#r-fshadow').style.display = free ? '' : 'none';
-  $('#r-zoom').style.display = $('#cfit').style.display = $('#cfill').style.display = free ? 'none' : '';
+  $('#r-zoom').style.display = $('#cfit').style.display = free ? 'none' : '';
   $('#r-fsize').style.display = $('#r-frot').style.display = free ? '' : 'none';
   $('#cprev').textContent = free ? 'Send back' : 'Move up';
   $('#cnext').textContent = free ? 'Bring forward' : 'Move down';
   $('#phnote').textContent = free ? 'Tap a photo to select it. Drag it anywhere, pinch to resize and turn it.'
     : 'Tap a photo to select it. Drag to move it in its box, pinch to zoom in or out. Hold a photo, then drag it onto another box to swap them.';
+  if (free) $('#phnote').textContent += ' Double-tap to put it back where it started.';
+  else $('#phnote').textContent += ' Double-tap to reset it.';
   buildLays();
   $$('.lay').forEach(b => b.classList.toggle('on', b.dataset.l === S.col.layout));
   for (const b of $$('#counts .chip.on, .lay.on')){ const r = b.parentElement; r.scrollLeft = Math.max(0, b.offsetLeft - r.clientWidth/2 + b.offsetWidth/2); }
   const n = free ? S.free.length : layout().n;
-  $('#creplace').disabled = $('#cremove').disabled = $('#cfit').disabled = $('#cfill').disabled = !on;
+  $('#creplace').disabled = $('#cremove').disabled = $('#cfit').disabled = $('#creset').disabled = !on;
   $('#cprev').disabled = !on || sel === 0;
   $('#cnext').disabled = !on || sel >= n - 1;
   syncBg(); syncSliders(); syncHint(); syncUndo();
@@ -764,7 +797,8 @@ $('#counts').onclick = e => {
 $('#lays').onclick = e => { const b = e.target.closest('.lay'); if (!b) return; S.col.layout = b.dataset.l; S.col.free = false; commit(); sync(); fit(); };
 $('#fit').onclick = () => { S.one.s = 1; S.one.x = S.one.y = 0; commit(); sync(); draw(); };
 $('#fill').onclick = () => { S.one.s = coverScale(); S.one.x = S.one.y = 0; commit(); sync(); draw(); };
-$('#center').onclick = $('#center2').onclick = () => { S.one.x = S.one.y = 0; commit(); draw(); };
+$('#center').onclick = () => { S.one.x = S.one.y = 0; commit(); draw(); };
+$('#center2').onclick = () => resetPos();
 $('#bgtype').onclick = e => { const tp = e.target.closest('button')?.dataset.t; if (!tp) return; S.bg.type = tp; commit(); syncBg(); draw(); };
 $('#swatches').onclick = e => { const b = e.target.closest('.sw[data-c]'); if (!b) return; S.bg.color = b.dataset.c; S.bg.type = 'color'; commit(); syncBg(); draw(); };
 $('#custom').addEventListener('input', e => { S.bg.color = e.target.value; S.bg.type = 'color'; syncBg(); draw(); });
@@ -796,7 +830,10 @@ async function addMany(fresh){
   if (isFree()){
     // new photos land in a loose stack in the middle; sample photos make way
     S.free = fresh === true ? [] : S.free.filter(it => imgs[it.id] && !imgs[it.id].sample);
-    ids.forEach((id, k) => S.free.push({id, x: clamp(.5 + ((k % 3) - 1)*.12, .15, .85), y: clamp(.4 + Math.floor(k/3)*.12 + (k % 3)*.03, .15, .85), w: .55, r: ((k % 3) - 1) * 4}));
+    ids.forEach((id, k) => {
+      const at = {x: clamp(.5 + ((k % 3) - 1)*.12, .15, .85), y: clamp(.4 + Math.floor(k/3)*.12 + (k % 3)*.03, .15, .85), w: .55, r: ((k % 3) - 1) * 4};
+      S.free.push({id, ...at, o:at});
+    });
     sel = S.free.length - 1; commit(); sync(); fit(); return;
   }
   let n = layout().n;
@@ -829,7 +866,15 @@ function zoomTo(which){
   c.z = which === 'fit' ? fitZoom(c, r) : 1; c.fx = c.fy = .5; commit(); sync(); draw();
 }
 $('#cfit').onclick = () => zoomTo('fit');
-$('#cfill').onclick = () => zoomTo('fill');
+// put the selected photo back where it started: centred and filling its box, or its first spot in Free
+function resetPos(){
+  if (S.mode === 'single'){ S.one.x = S.one.y = 0; }
+  else if (curF()){ const it = curF(); Object.assign(it, it.o || {x:.5, y:.5, w:.55, r:0}); }
+  else if (cur()){ const c = cur(); c.z = 1; c.fx = c.fy = .5; }
+  else return;
+  commit(); sync(); draw();
+}
+$('#creset').onclick = resetPos;
 $('#cprev').onclick = () => move(-1);
 $('#cnext').onclick = () => move(1);
 // ---------- version & updates ----------
@@ -860,7 +905,7 @@ syncUpdate();
 $('#hint').onclick = () => S.mode === 'single' ? choosePhoto() : addMany();
 
 // ---------- gestures ----------
-const pts = new Map(); let g = null;
+const pts = new Map(); let g = null, lastTap = {t:0, i:-2};
 const pos = e => { const r = cv.getBoundingClientRect(); return {x: (e.clientX - r.left)/cssW, y: (e.clientY - r.top)/cssH}; };
 const gap2 = () => { const [a, b] = [...pts.values()]; return Math.hypot((a.x - b.x)*cssW, (a.y - b.y)*cssH); };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -953,6 +998,13 @@ function end(e){
       const a = g.lift, b = g.drop;
       if (b >= 0 && b !== a){ [S.cells[a], S.cells[b]] = [S.cells[b], S.cells[a]]; sel = b; }
       g = null; commit(); sync(); draw(); return;
+    }
+    // a double-tap on the same photo resets it
+    if (!g.moved){
+      const i = S.mode === 'single' ? -1 : isFree() ? g.target : hit(g.start), now = performance.now();
+      const ok = S.mode === 'single' ? !!singleRect(cssW, cssH) : isFree() ? !!curF() : !!cur();
+      if (ok && i === lastTap.i && now - lastTap.t < 350){ lastTap = {t:0, i:-2}; g = null; resetPos(); return; }
+      lastTap = {t:now, i};
     }
     if (!g.moved && S.mode === 'collage' && !isFree()){
       const i = hit(g.start), c = S.cells[i];
