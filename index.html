@@ -79,9 +79,9 @@ nav button.on svg{color:var(--acc)}
 #homebg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;touch-action:none;-webkit-user-drag:none}
 #home::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(rgba(0,0,0,.45),transparent 22%,transparent 45%,rgba(0,0,0,.8))}
 #home>div{position:relative;z-index:1;pointer-events:none}#home button{pointer-events:auto}
-.htop{display:flex;justify-content:space-between;gap:10px}
-.htop button{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border-radius:12px;background:rgba(20,20,22,.72);font-size:14px;font-weight:600}
-.htop svg{width:20px;height:20px}
+.htop{display:flex;justify-content:flex-start}
+.htop button{display:grid;place-items:center;width:48px;height:48px;border-radius:50%;background:rgba(20,20,22,.6);color:#fff}
+.htop svg{width:24px;height:24px}
 .hbot{display:grid;gap:12px;width:100%;max-width:480px;margin:0 auto}
 .hbot h1{margin:0;font-size:44px;line-height:1.05;color:#fff}
 #homemsg{margin:0 0 4px;color:#fff;font-size:16px}
@@ -110,7 +110,7 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
 <body>
 <section id="home">
   <img id="homebg" alt="" draggable="false">
-  <div class="htop"><button id="homeset" aria-label="Settings"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></svg>Settings</button><button id="homepick"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg>Change background</button></div>
+  <div class="htop"><button id="homeset" aria-label="Settings"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></div>
   <div class="hbot">
     <h1>Frame</h1>
     <p id="homemsg" role="status">What do you want to make?</p>
@@ -124,7 +124,7 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
     <div class="sethead"><h2>Settings</h2><button class="chip" id="setdone">Done</button></div>
 
     <div class="set"><div><strong id="ver"></strong><p id="upstat" role="status"></p></div><button class="chip" id="check">Check for updates</button></div>
-    <div class="row"><button class="chip" id="bgchange">Change home background</button><button class="chip" id="bgremove">Remove</button></div>
+    <div class="row"><button class="chip" id="bgchange">Change background</button><button class="chip" id="bgremove">Remove</button></div>
     <p class="note">Your photos stay on this phone. Updating reloads the app, so save the picture you are working on first.</p>
     </div>
 </section>
@@ -224,7 +224,7 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
 <script>
 {
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
-const VER = 11; // keep in step with sw.js
+const VER = 12; // keep in step with sw.js
 const ACC = '#ff6a55';
 // iPhones/iPads refuse canvases over ~16 MP; Android Chrome can go much bigger
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -1115,7 +1115,7 @@ async function pickHomeBg(){
   const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .92));
   c.width = c.height = 0;
   if (!blob){ homeSay('That photo could not be opened. Try another one.'); return; }
-  homeBlob = blob; homePos = {x:50, y:50}; showHomeBg(); goHome();
+  homeBlob = blob; homePos = {x:50, y:50}; showHomeBg(); closeSettings();
   try { await saveHome(); navigator.storage?.persist?.(); homeSay('Drag the photo to position it.'); }
   catch(e){ homeSay('This background could not be stored, so it will be gone next time.'); }
 }
@@ -1140,8 +1140,9 @@ $('#resume').onclick = () => openEditor();
 $('#gohome').onclick = goHome;
 const setp = $('#setpanel');
 $('#homeset').onclick = () => { setp.hidden = false; history.pushState({set:true}, ''); };
-$('#setdone').onclick = () => history.state?.set ? history.back() : (setp.hidden = true);
-$('#homepick').onclick = $('#bgchange').onclick = pickHomeBg;
+function closeSettings(){ if (setp.hidden) return; if (history.state?.set) history.back(); else setp.hidden = true; }
+$('#setdone').onclick = closeSettings;
+$('#bgchange').onclick = pickHomeBg;
 $('#bgremove').onclick = () => { homeBlob = null; homePos = {x:50, y:50}; showHomeBg(); saveHome().catch(() => {}); };
 let hd = null;
 hbg.addEventListener('pointerdown', e => { if (!homeBlob) return; hbg.setPointerCapture(e.pointerId); hd = {x:e.clientX, y:e.clientY, ...{px:homePos.x, py:homePos.y}}; });
