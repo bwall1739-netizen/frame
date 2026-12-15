@@ -134,6 +134,7 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
   <div class="pn" data-p="layout">
     <div class="row" id="counts"></div>
     <div class="row" id="lays"></div>
+    <p class="note" id="freenote">Free layout: drag photos anywhere, pinch to resize and turn them. Add more under Photo.</p>
   </div>
 
   <div class="pn" data-p="canvas">
@@ -150,9 +151,10 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
       <div class="row"><button class="chip" id="fit">Fit</button><button class="chip" id="fill">Fill</button><button class="chip" id="center">Center</button></div>
     </div>
     <div id="b-collage">
-      <div class="sl"><label for="s-gap">Spacing</label><input type="range" id="s-gap" min="0" max="100"><output id="o-gap"></output></div>
-      <div class="sl"><label for="s-margin">Outer border</label><input type="range" id="s-margin" min="0" max="100"><output id="o-margin"></output></div>
+      <div class="sl" id="r-gap"><label for="s-gap">Spacing</label><input type="range" id="s-gap" min="0" max="100"><output id="o-gap"></output></div>
+      <div class="sl" id="r-margin"><label for="s-margin">Outer border</label><input type="range" id="s-margin" min="0" max="100"><output id="o-margin"></output></div>
       <div class="sl"><label for="s-ccorner">Corners</label><input type="range" id="s-ccorner" min="0" max="100"><output id="o-ccorner"></output></div>
+      <div class="sl" id="r-fshadow"><label for="s-fshadow">Shadow</label><input type="range" id="s-fshadow" min="0" max="100"><output id="o-fshadow"></output></div>
     </div>
   </div>
 
@@ -175,9 +177,11 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
     </div>
     <div id="ph-collage">
       <div class="row"><button class="chip" id="addmany">Add photos</button><button class="chip" id="creplace">Replace</button><button class="chip" id="cremove">Remove</button></div>
-      <div class="row"><button class="chip" id="cprev">Move up</button><button class="chip" id="cnext">Move down</button></div>
-      <div class="sl"><label for="s-zoom">Zoom</label><input type="range" id="s-zoom" min="100" max="400"><output id="o-zoom"></output></div>
-      <p class="note">Tap a photo to select it. Drag to reposition, pinch to zoom.</p>
+      <div class="row"><button class="chip" id="cprev">Move up</button><button class="chip" id="cnext">Move down</button><button class="chip" id="cfit">Fit whole photo</button><button class="chip" id="cfill">Fill box</button></div>
+      <div class="sl" id="r-zoom"><label for="s-zoom">Zoom</label><input type="range" id="s-zoom" min="20" max="400"><output id="o-zoom"></output></div>
+      <div class="sl" id="r-fsize"><label for="s-fsize">Size</label><input type="range" id="s-fsize" min="5" max="150"><output id="o-fsize"></output></div>
+      <div class="sl" id="r-frot"><label for="s-frot">Turn</label><input type="range" id="s-frot" min="-180" max="180"><output id="o-frot"></output></div>
+      <p class="note" id="phnote"></p>
     </div>
   </div>
 
@@ -213,7 +217,7 @@ svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke
 <script>
 {
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
-const VER = 7; // keep in step with sw.js
+const VER = 8; // keep in step with sw.js
 const ACC = '#ff6a55';
 // iPhones/iPads refuse canvases over ~16 MP; Android Chrome can go much bigger
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -290,7 +294,8 @@ const DEF = {
   photo:null,
   one:{s:.91, x:0, y:0, r:0, sh:0},
   bg:{type:'color', color:'#ffffff', blur:45, tone:0, src:'photo', other:null},
-  col:{layout:'4-rows2even', gap:30, margin:40, r:0},
+  col:{layout:'4-rows2even', gap:30, margin:40, r:0, free:false, fsh:30},
+  free:[],
   cells:[null,null,null,null,null,null,null,null,null],
 };
 let S = structuredClone(DEF);
@@ -367,9 +372,14 @@ function rr(x, a, b, w, h, r){
   x.arcTo(a+w, b, a+w, b+h, r); x.arcTo(a+w, b+h, a, b+h, r);
   x.arcTo(a, b+h, a, b, r); x.arcTo(a, b, a+w, b, r); x.closePath();
 }
-function cover(x, p, rx, ry, rw, rh, z, fx, fy){
+// where a photo lands in a box: z = 1 fills the box, below 1 the whole photo shrinks inside it
+function coverRect(p, rx, ry, rw, rh, z, fx, fy){
   const s = Math.max(rw/p.w, rh/p.h) * z, dw = p.w*s, dh = p.h*s;
-  x.drawImage(p.src, rx - (dw-rw)*fx, ry - (dh-rh)*fy, dw, dh);
+  return {x: rx - (dw-rw)*fx, y: ry - (dh-rh)*fy, w: dw, h: dh};
+}
+function cover(x, p, rx, ry, rw, rh, z, fx, fy){
+  const r = coverRect(p, rx, ry, rw, rh, z, fx, fy);
+  x.drawImage(p.src, r.x, r.y, r.w, r.h);
 }
 function pass(s, o, w, h, r, horiz){
   const n = horiz ? w : h, m = horiz ? h : w, st = horiz ? 4 : w*4, ln = horiz ? w*4 : 4, div = 2*r + 1;
@@ -412,7 +422,11 @@ function blurred(id, W, H, amt){
 
 // ---------- geometry ----------
 const layout = () => LAYS.find(l => l.id === S.col.layout) || LAYS[0];
-function firstCellId(){ const c = S.cells.slice(0, layout().n).find(c => c && imgs[c.id]); return c && c.id; }
+const isFree = () => S.mode === 'collage' && S.col.free;
+function firstCellId(){
+  if (isFree()) return S.free.find(it => imgs[it.id])?.id;
+  const c = S.cells.slice(0, layout().n).find(c => c && imgs[c.id]); return c && c.id;
+}
 function mainImg(){ return S.mode === 'single' ? imgs[S.photo] : imgs[firstCellId()]; }
 function dims(){
   const R = RATIOS.find(r => r.id === S.ratio) || RATIOS[2];
@@ -432,6 +446,8 @@ function detail(W, H){
   if (S.mode === 'single'){
     const r = singleRect(W, H), p = imgs[S.photo];
     if (r && p) f = p.w / r.w;
+  } else if (isFree()){
+    S.free.forEach(it => { const p = imgs[it.id]; if (p) f = Math.max(f, p.w / (it.w*W)); });
   } else {
     cellRects(W, H).forEach((r, i) => {
       const c = S.cells[i], p = c && imgs[c.id]; if (!p) return;
@@ -457,6 +473,22 @@ function cellRects(W, H){
   return layout().cells.map(([x,y,w,h]) => {
     const l = x < e ? m : g/2, tp = y < e ? m : g/2, r = x+w > 1-e ? m : g/2, b = y+h > 1-e ? m : g/2;
     return {x: x*W + l, y: y*H + tp, w: w*W - l - r, h: h*H - tp - b};
+  });
+}
+function freeRect(it, W, H){
+  const p = imgs[it.id], w = it.w*W;
+  return {cx: it.x*W, cy: it.y*H, w, h: w*p.h/p.w};
+}
+// cells: fit the photo inside its box (no cropping)
+function fitZoom(c, r){ const p = imgs[c.id]; return Math.min(r.w/p.w, r.h/p.h) / Math.max(r.w/p.w, r.h/p.h); }
+// free layout starts from the current grid: each photo placed whole where its box was
+function cellsToFree(){
+  const {w, h} = dims(), R = cellRects(w, h);
+  S.free = [];
+  R.forEach((r, i) => {
+    const c = S.cells[i], p = c && imgs[c.id]; if (!p) return;
+    const fw = Math.min(r.w, r.h*p.w/p.h) * .94;
+    S.free.push({id:c.id, x:(r.x + r.w/2)/w, y:(r.y + r.h/2)/h, w:fw/w, r:0});
   });
 }
 
@@ -492,24 +524,57 @@ function drawSingle(x, W, H, pv){
   x.imageSmoothingQuality = 'high'; x.drawImage(p.src, r.x, r.y, r.w, r.h);
   x.restore();
 }
+function drawFree(x, W, H, pv){
+  S.free.forEach((it, i) => {
+    const p = imgs[it.id]; if (!p) return;
+    const f = freeRect(it, W, H), rad = S.col.r/100 * Math.min(f.w, f.h) * .25;
+    x.save(); x.translate(f.cx, f.cy); x.rotate(it.r * Math.PI/180);
+    if (S.col.fsh > 0){
+      x.save(); x.shadowColor = `rgba(0,0,0,${.2 + S.col.fsh/100*.4})`;
+      x.shadowBlur = S.col.fsh/100 * W * .05; x.shadowOffsetY = S.col.fsh/100 * W * .012;
+      x.fillStyle = '#000'; rr(x, -f.w/2, -f.h/2, f.w, f.h, rad); x.fill(); x.restore();
+    }
+    x.save(); rr(x, -f.w/2, -f.h/2, f.w, f.h, rad); x.clip();
+    x.imageSmoothingQuality = 'high'; x.drawImage(p.src, -f.w/2, -f.h/2, f.w, f.h); x.restore();
+    if (pv && i === sel && tab === 'photo'){
+      x.lineWidth = Math.max(3, W*.008); x.strokeStyle = ACC; rr(x, -f.w/2, -f.h/2, f.w, f.h, rad); x.stroke();
+    }
+    x.restore();
+  });
+}
 function drawCollage(x, W, H, pv){
-  const rad = S.col.r/100 * W * .07;
+  if (isFree()) return drawFree(x, W, H, pv);
+  const rad = S.col.r/100 * W * .07, lift = pv && g && g.lift != null ? g.lift : -1;
   cellRects(W, H).forEach((r, i) => {
     const c = S.cells[i];
-    x.save(); rr(x, r.x, r.y, r.w, r.h, rad);
-    if (c && imgs[c.id]){ x.clip(); x.imageSmoothingQuality = 'high'; cover(x, imgs[c.id], r.x, r.y, r.w, r.h, c.z, c.fx, c.fy); }
+    x.save();
+    if (i === lift) x.globalAlpha = .3;
+    if (c && imgs[c.id]){
+      // a zoomed-out photo gets its own rounded edges instead of the box's
+      const pr = coverRect(imgs[c.id], r.x, r.y, r.w, r.h, c.z, c.fx, c.fy);
+      const a = Math.max(r.x, pr.x), b = Math.max(r.y, pr.y), w = Math.min(r.x + r.w, pr.x + pr.w) - a, h = Math.min(r.y + r.h, pr.y + pr.h) - b;
+      rr(x, a, b, w, h, rad); x.clip();
+      x.imageSmoothingQuality = 'high'; x.drawImage(imgs[c.id].src, pr.x, pr.y, pr.w, pr.h);
+    }
     else if (pv){
+      rr(x, r.x, r.y, r.w, r.h, rad);
       x.fillStyle = 'rgba(120,120,128,.45)'; x.fill();
       const s = Math.min(r.w, r.h) * .12, cx = r.x + r.w/2, cy = r.y + r.h/2;
       x.strokeStyle = 'rgba(255,255,255,.95)'; x.lineWidth = Math.max(2, W*.006); x.lineCap = 'round';
       x.beginPath(); x.moveTo(cx - s, cy); x.lineTo(cx + s, cy); x.moveTo(cx, cy - s); x.lineTo(cx, cy + s); x.stroke();
     }
     x.restore();
-    if (pv && i === sel && tab === 'photo'){
-      x.save(); x.lineWidth = Math.max(3, W*.008); x.strokeStyle = ACC;
+    if (pv && (lift >= 0 ? i === g.drop && i !== lift : i === sel && tab === 'photo')){
+      x.save(); x.lineWidth = Math.max(3, W*.008) * (lift >= 0 ? 1.6 : 1); x.strokeStyle = ACC;
       rr(x, r.x, r.y, r.w, r.h, rad); x.stroke(); x.restore();
     }
   });
+  // the photo being dragged follows the finger
+  if (lift >= 0 && g.at){
+    const p = imgs[S.cells[lift].id], w = Math.min(W, H) * .34, h = w * p.h/p.w;
+    x.save(); x.globalAlpha = .9; x.shadowColor = 'rgba(0,0,0,.5)'; x.shadowBlur = W*.03;
+    x.drawImage(p.src, g.at.x*W - w/2, g.at.y*H - h/2, w, h); x.restore();
+  }
 }
 function render(x, W, H, pv){
   drawBg(x, W, H);
@@ -560,7 +625,7 @@ $('#ratios').innerHTML = RATIOS.map(r => {
   const a = r.w ? r.w/r.h : .78, bw = a >= 1 ? 30 : Math.round(30*a), bh = a >= 1 ? Math.round(30/a) : 30;
   return `<button class="rat" data-r="${r.id}"><i style="width:${r.id === 'orig' ? 24 : bw}px;height:${r.id === 'orig' ? 30 : bh}px;${r.id === 'orig' ? 'border-style:dashed' : ''}"></i>${r.name}<small>${r.sub}</small></button>`;
 }).join('');
-$('#counts').innerHTML = [2,3,4,5,6,7,8,9].map(n => `<button class="chip" data-n="${n}">${n} photos</button>`).join('');
+$('#counts').innerHTML = '<button class="chip" data-free="1">Free</button>' + [2,3,4,5,6,7,8,9].map(n => `<button class="chip" data-n="${n}">${n} photos</button>`).join('');
 function buildLays(){
   const n = layout().n;
   $('#lays').innerHTML = LAYS.filter(l => l.n === n).map(l =>
@@ -580,6 +645,9 @@ const SL = {
   blur:    {get: () => S.bg.blur, set: v => S.bg.blur = v},
   tone:    {get: () => S.bg.tone, set: v => S.bg.tone = v, fmt: v => (v > 0 ? '+' : '') + v},
   zoom:    {get: () => cur() ? Math.round(cur().z*100) : 100, set: v => { if (cur()) cur().z = v/100; }, fmt: v => v + '%'},
+  fshadow: {get: () => S.col.fsh, set: v => S.col.fsh = v},
+  fsize:   {get: () => curF() ? Math.round(curF().w*100) : 50, set: v => { if (curF()) curF().w = v/100; }, fmt: v => v + '%'},
+  frot:    {get: () => curF() ? Math.round(curF().r) : 0, set: v => { if (curF()) curF().r = v; }, fmt: v => v + '°'},
 };
 function paintRange(el){ const p = (el.value - el.min) / (el.max - el.min) * 100; el.style.setProperty('--p', p + '%'); }
 for (const [k, o] of Object.entries(SL)){
@@ -597,8 +665,10 @@ function syncSliders(){
     el.value = v; $('#o-' + k).textContent = o.fmt ? o.fmt(+el.value) : el.value; paintRange(el);
   }
   $('#s-zoom').disabled = !cur();
+  $('#s-fsize').disabled = $('#s-frot').disabled = !curF();
 }
-const cur = () => { const c = S.cells[sel]; return c && imgs[c.id] && sel < layout().n ? c : null; };
+const cur = () => { if (isFree()) return null; const c = S.cells[sel]; return c && imgs[c.id] && sel < layout().n ? c : null; };
+const curF = () => { if (!isFree()) return null; const it = S.free[sel]; return it && imgs[it.id] ? it : null; };
 
 function syncBg(){
   $$('#bgtype button').forEach(b => b.classList.toggle('on', b.dataset.t === S.bg.type));
@@ -626,13 +696,24 @@ function sync(){
   $$('.rat').forEach(b => b.classList.toggle('on', b.dataset.r === S.ratio));
   $$('#quality .chip').forEach(b => b.classList.toggle('on', b.dataset.q === S.q));
   qnote();
-  $$('#counts .chip').forEach(b => b.classList.toggle('on', +b.dataset.n === layout().n));
+  const free = isFree(), on = !!(cur() || curF());
+  $$('#counts .chip').forEach(b => b.classList.toggle('on', b.dataset.free ? free : !free && +b.dataset.n === layout().n));
+  $('#lays').style.display = free ? 'none' : ''; $('#freenote').style.display = free ? '' : 'none';
+  $('#r-gap').style.display = $('#r-margin').style.display = free ? 'none' : '';
+  $('#r-fshadow').style.display = free ? '' : 'none';
+  $('#r-zoom').style.display = $('#cfit').style.display = $('#cfill').style.display = free ? 'none' : '';
+  $('#r-fsize').style.display = $('#r-frot').style.display = free ? '' : 'none';
+  $('#cprev').textContent = free ? 'Send back' : 'Move up';
+  $('#cnext').textContent = free ? 'Bring forward' : 'Move down';
+  $('#phnote').textContent = free ? 'Tap a photo to select it. Drag it anywhere, pinch to resize and turn it.'
+    : 'Tap a photo to select it. Drag to move it in its box, pinch to zoom in or out. Hold a photo, then drag it onto another box to swap them.';
   buildLays();
   $$('.lay').forEach(b => b.classList.toggle('on', b.dataset.l === S.col.layout));
   for (const b of $$('#counts .chip.on, .lay.on')){ const r = b.parentElement; r.scrollLeft = Math.max(0, b.offsetLeft - r.clientWidth/2 + b.offsetWidth/2); }
-  $('#creplace').disabled = $('#cremove').disabled = !cur();
-  $('#cprev').disabled = !cur() || sel === 0;
-  $('#cnext').disabled = !cur() || sel >= layout().n - 1;
+  const n = free ? S.free.length : layout().n;
+  $('#creplace').disabled = $('#cremove').disabled = $('#cfit').disabled = $('#cfill').disabled = !on;
+  $('#cprev').disabled = !on || sel === 0;
+  $('#cnext').disabled = !on || sel >= n - 1;
   syncBg(); syncSliders(); syncHint(); syncUndo();
 }
 function qnote(){
@@ -646,11 +727,12 @@ const p = S.mode === 'single' ? imgs[S.photo] : null;
   $('#qnote').textContent = `${t}.`;
 }
 function syncHint(){
-  const sampleShown = S.mode === 'single'
-    ? imgs[S.photo]?.sample
+  const empty = isFree() && !S.free.some(it => imgs[it.id]);
+  const sampleShown = S.mode === 'single' ? imgs[S.photo]?.sample
+    : isFree() ? S.free.some(it => imgs[it.id]?.sample)
     : S.cells.slice(0, layout().n).some(c => c && imgs[c.id]?.sample);
-  $('#hint').style.display = sampleShown ? '' : 'none';
-  $('#hint').innerHTML = S.mode === 'single' ? 'Sample photo · <b>Choose yours</b>' : 'Sample photos · <b>Add yours</b>';
+  $('#hint').style.display = sampleShown || empty ? '' : 'none';
+  $('#hint').innerHTML = empty ? '<b>Add photos</b>' : S.mode === 'single' ? 'Sample photo · <b>Choose yours</b>' : 'Sample photos · <b>Add yours</b>';
 }
 
 // ---------- UI events ----------
@@ -667,10 +749,19 @@ $('#ratios').onclick = e => { const b = e.target.closest('.rat'); if (!b) return
 $('#quality').onclick = e => { const b = e.target.closest('.chip'); if (!b) return; S.q = b.dataset.q; commit(); sync(); fit(); };
 $('#counts').onclick = e => {
   const b = e.target.closest('.chip'); if (!b) return;
-  S.col.layout = layoutFor(+b.dataset.n, layout().fam).id; sel = Math.min(sel, +b.dataset.n - 1);
+  if (b.dataset.free){
+    // start from the grid's photos, unless the free arrangement already holds all of them
+    const grid = S.cells.slice(0, layout().n).filter(c => c && imgs[c.id]).map(c => c.id);
+    const mine = S.free.filter(it => imgs[it.id]);
+    if (!mine.length || mine.every(it => imgs[it.id].sample) && grid.some(id => !imgs[id].sample) || grid.some(id => !mine.some(it => it.id === id))) cellsToFree();
+    S.col.free = true; sel = 0;
+  } else {
+    S.col.free = false;
+    S.col.layout = layoutFor(+b.dataset.n, layout().fam).id; sel = Math.min(sel, +b.dataset.n - 1);
+  }
   commit(); sync(); fit();
 };
-$('#lays').onclick = e => { const b = e.target.closest('.lay'); if (!b) return; S.col.layout = b.dataset.l; commit(); sync(); fit(); };
+$('#lays').onclick = e => { const b = e.target.closest('.lay'); if (!b) return; S.col.layout = b.dataset.l; S.col.free = false; commit(); sync(); fit(); };
 $('#fit').onclick = () => { S.one.s = 1; S.one.x = S.one.y = 0; commit(); sync(); draw(); };
 $('#fill').onclick = () => { S.one.s = coverScale(); S.one.x = S.one.y = 0; commit(); sync(); draw(); };
 $('#center').onclick = $('#center2').onclick = () => { S.one.x = S.one.y = 0; commit(); draw(); };
@@ -695,11 +786,19 @@ $('#replace').onclick = choosePhoto;
 async function fillCell(i){
   const [f] = await pick(false); if (!f) return;
   const [id] = await loadMany([f], SRC_COL); if (!id) return;
-  S.cells[i] = {id, z:1, fx:.5, fy:.5}; sel = i; commit(); sync(); fit();
+  if (isFree()){ if (S.free[i]) S.free[i].id = id; }
+  else S.cells[i] = {id, z:1, fx:.5, fy:.5};
+  sel = i; commit(); sync(); fit();
 }
 async function addMany(fresh){
   const files = await pick(true); if (!files.length) return;
   const ids = await loadMany(files, SRC_COL); if (!ids.length) return;
+  if (isFree()){
+    // new photos land in a loose stack in the middle; sample photos make way
+    S.free = fresh === true ? [] : S.free.filter(it => imgs[it.id] && !imgs[it.id].sample);
+    ids.forEach((id, k) => S.free.push({id, x: clamp(.5 + ((k % 3) - 1)*.12, .15, .85), y: clamp(.4 + Math.floor(k/3)*.12 + (k % 3)*.03, .15, .85), w: .55, r: ((k % 3) - 1) * 4}));
+    sel = S.free.length - 1; commit(); sync(); fit(); return;
+  }
   let n = layout().n;
   if (fresh === true) S.cells = Array(9).fill(null);
   // replace sample photos and empty boxes first
@@ -715,11 +814,22 @@ async function addMany(fresh){
 }
 $('#addmany').onclick = () => addMany();
 $('#creplace').onclick = () => fillCell(sel);
-$('#cremove').onclick = () => { S.cells[sel] = null; commit(); sync(); draw(); };
+$('#cremove').onclick = () => {
+  if (isFree()){ S.free.splice(sel, 1); sel = Math.max(0, sel - 1); } else S.cells[sel] = null;
+  commit(); sync(); draw();
+};
 function move(d){
-  const j = sel + d; if (j < 0 || j >= layout().n) return;
-  [S.cells[sel], S.cells[j]] = [S.cells[j], S.cells[sel]]; sel = j; commit(); sync(); draw();
+  const L = isFree() ? S.free : S.cells, n = isFree() ? S.free.length : layout().n, j = sel + d;
+  if (j < 0 || j >= n) return;
+  [L[sel], L[j]] = [L[j], L[sel]]; sel = j; commit(); sync(); draw();
 }
+function zoomTo(which){
+  const c = cur(); if (!c) return;
+  const {w, h} = dims(), r = cellRects(w, h)[sel];
+  c.z = which === 'fit' ? fitZoom(c, r) : 1; c.fx = c.fy = .5; commit(); sync(); draw();
+}
+$('#cfit').onclick = () => zoomTo('fit');
+$('#cfill').onclick = () => zoomTo('fill');
 $('#cprev').onclick = () => move(-1);
 $('#cnext').onclick = () => move(1);
 // ---------- version & updates ----------
@@ -758,34 +868,65 @@ function hit(p){
   const R = cellRects(cssW, cssH), X = p.x*cssW, Y = p.y*cssH;
   return R.findIndex(r => X >= r.x && X <= r.x + r.w && Y >= r.y && Y <= r.y + r.h);
 }
+function hitFree(p){
+  const X = p.x*cssW, Y = p.y*cssH;
+  for (let i = S.free.length - 1; i >= 0; i--){
+    const it = S.free[i]; if (!imgs[it.id]) continue;
+    const f = freeRect(it, cssW, cssH), a = -it.r * Math.PI/180, dx = X - f.cx, dy = Y - f.cy;
+    const lx = dx*Math.cos(a) - dy*Math.sin(a), ly = dx*Math.sin(a) + dy*Math.cos(a);
+    if (Math.abs(lx) <= f.w/2 && Math.abs(ly) <= f.h/2) return i;
+  }
+  return -1;
+}
+// works both ways: a bigger photo slides inside the box, a smaller one moves around within it
 function pan(dx, dy){
   const c = cur(); if (!c) return;
   const r = cellRects(cssW, cssH)[sel], p = imgs[c.id];
   const s = Math.max(r.w/p.w, r.h/p.h) * c.z, ox = p.w*s - r.w, oy = p.h*s - r.h;
-  if (ox > .5) c.fx = clamp(c.fx - dx*cssW/ox, 0, 1);
-  if (oy > .5) c.fy = clamp(c.fy - dy*cssH/oy, 0, 1);
+  if (Math.abs(ox) > .5) c.fx = clamp(c.fx - dx*cssW/ox, 0, 1);
+  if (Math.abs(oy) > .5) c.fy = clamp(c.fy - dy*cssH/oy, 0, 1);
 }
+const ang2 = () => { const [a, b] = [...pts.values()]; return Math.atan2((b.y - a.y)*cssH, (b.x - a.x)*cssW) * 180/Math.PI; };
+cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('pointerdown', e => {
   cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, pos(e));
   if (pts.size === 1){
-    g = {moved:false, start:pos(e), pinch:0};
-    if (S.mode === 'collage'){
+    g = {moved:false, start:pos(e), pinch:0, lift:null, drop:-1, at:null, target:-1};
+    if (isFree()){
+      const i = hitFree(g.start); g.target = i;
+      if (i >= 0){ sel = i; tab = 'photo'; sync(); draw(); }
+    } else if (S.mode === 'collage'){
       const i = hit(g.start);
-      if (i >= 0){ sel = i; if (tab !== 'photo'){ tab = 'photo'; } sync(); draw(); }
+      if (i >= 0){
+        sel = i; if (tab !== 'photo'){ tab = 'photo'; } sync(); draw();
+        // hold still for a moment to pick the photo up and carry it to another box
+        if (cur()) g.timer = setTimeout(() => {
+          if (!g || g.moved || pts.size !== 1) return;
+          g.lift = i; g.drop = i; g.at = g.start; navigator.vibrate?.(15); draw();
+        }, 350);
+      }
     }
   } else if (pts.size === 2 && g){
-    g.moved = true; g.pinch = gap2();
-    g.base = S.mode === 'single' ? S.one.s : (cur() ? cur().z : 1);
+    clearTimeout(g.timer); g.lift = null;
+    g.moved = true; g.pinch = gap2(); g.ang = ang2();
+    g.base = S.mode === 'single' ? S.one.s : isFree() ? (curF() ? curF().w : 1) : (cur() ? cur().z : 1);
+    g.rot = curF() ? curF().r : 0;
   }
 });
 cv.addEventListener('pointermove', e => {
   if (!pts.has(e.pointerId) || !g) return;
   const prev = pts.get(e.pointerId), p = pos(e); pts.set(e.pointerId, p);
   if (pts.size === 1){
-    if (Math.hypot((p.x - g.start.x)*cssW, (p.y - g.start.y)*cssH) > 6) g.moved = true;
+    if (g.lift != null){ g.at = p; g.drop = hit(p); draw(); return; }
+    if (Math.hypot((p.x - g.start.x)*cssW, (p.y - g.start.y)*cssH) > 6){ g.moved = true; clearTimeout(g.timer); }
     if (!g.moved) return;
     const dx = p.x - prev.x, dy = p.y - prev.y;
-    if (S.mode === 'single'){
+    if (isFree()){
+      const it = curF(); if (!it || g.target < 0) return;
+      g.ox = (g.ox ?? it.x) + dx; g.oy = (g.oy ?? it.y) + dy;
+      it.x = Math.abs(g.ox - .5) < .012 ? .5 : g.ox;
+      it.y = Math.abs(g.oy - .5) < .012 ? .5 : g.oy;
+    } else if (S.mode === 'single'){
       g.ox = (g.ox ?? S.one.x) + dx; g.oy = (g.oy ?? S.one.y) + dy;
       S.one.x = Math.abs(g.ox) < .015 ? 0 : g.ox;
       S.one.y = Math.abs(g.oy) < .015 ? 0 : g.oy;
@@ -794,7 +935,12 @@ cv.addEventListener('pointermove', e => {
   } else if (pts.size === 2 && g.pinch){
     const k = gap2()/g.pinch;
     if (S.mode === 'single') S.one.s = clamp(g.base*k, .1, 5);
-    else if (cur()) cur().z = clamp(g.base*k, 1, 4);
+    else if (curF()){
+      const it = curF(); it.w = clamp(g.base*k, .05, 1.5);
+      let r = g.rot + ang2() - g.ang; r = ((r + 540) % 360) - 180;
+      const q = Math.round(r/90)*90; it.r = Math.abs(r - q) < 4 ? q : r;  // snaps straight
+    }
+    else if (cur()) cur().z = clamp(g.base*k, .2, 4);
     syncSliders(); draw();
   }
 });
@@ -802,7 +948,13 @@ function end(e){
   if (!pts.has(e.pointerId)) return;
   pts.delete(e.pointerId);
   if (pts.size === 0 && g){
-    if (!g.moved && S.mode === 'collage'){
+    clearTimeout(g.timer);
+    if (g.lift != null){
+      const a = g.lift, b = g.drop;
+      if (b >= 0 && b !== a){ [S.cells[a], S.cells[b]] = [S.cells[b], S.cells[a]]; sel = b; }
+      g = null; commit(); sync(); draw(); return;
+    }
+    if (!g.moved && S.mode === 'collage' && !isFree()){
       const i = hit(g.start), c = S.cells[i];
       if (i >= 0 && (!c || !imgs[c.id])) fillCell(i);
     }
@@ -898,7 +1050,7 @@ async function pickHomeBg(){
   try { await saveHome(); navigator.storage?.persist?.(); homeSay('Drag the photo to position it.'); }
   catch(e){ homeSay('This background could not be stored, so it will be gone next time.'); }
 }
-const hasWork = () => !!imgs[S.photo] && !imgs[S.photo].sample || S.cells.some(c => c && imgs[c.id] && !imgs[c.id].sample);
+const hasWork = () => !!imgs[S.photo] && !imgs[S.photo].sample || [...S.cells, ...S.free].some(c => c && imgs[c.id] && !imgs[c.id].sample);
 function showHome(){ $('#resume').hidden = !hasWork(); homeSay('What do you want to make?'); home.hidden = false; }
 // the editor is a history step, so the phone's Back button returns here
 function goHome(){ if (history.state?.edit) history.back(); else showHome(); }
@@ -942,6 +1094,7 @@ if (S.mode === 'collage') tab = 'layout';
 const SAMPLE = S.photo = sample(205, 28, 1);
 [sample(200, 30, 2), sample(330, 40, 5), sample(170, 50, 8), sample(260, 15, 11)]
   .forEach((id, i) => S.cells[i] = {id, z:1, fx:.5, fy:.5});
+if (S.col.free) cellsToFree();
 last = JSON.stringify(S);
 sync(); fit();
 if (history.state?.edit) history.replaceState(null, '');
